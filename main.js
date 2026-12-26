@@ -251,14 +251,14 @@ function editor() {
   sheet(
     find(i.id) ? "Карточка вещи" : "Новая вещь",
     `
- ${!photos.length && suggestions.length ? `<b>Какое фото подходит?</b><div class="suggestions">${suggestions.map(({ src }, j) => `<button type="button" data-a="pick:${j}" aria-label="Выбрать фото ${j + 1}"><img src="${src}" alt=""></button>`).join("")}</div><small>Нажмите на фото, чтобы добавить его к вещи.</small>` : ""}
+ ${!photos.length && suggestions.length ? `<b>Какое фото подходит?</b><div class="suggestions">${suggestions.map(({ src, cut }, j) => `<button type="button" data-a="pick:${j}" aria-label="Выбрать фото ${j + 1}"><img src="${cut || src}" alt=""></button>`).join("")}</div><small>Нажмите на фото, чтобы добавить его к вещи.</small>` : ""}
  ${i.sprite != null || photos.length ? `<div class="preview">${picture(i)}</div>` : ""}
- ${photos.length ? `<div class="photos">${photos.map((src, j) => `<button type="button" class="${j === i.cover ? "current" : ""}" data-a="cover:${j}" aria-label="Обложка ${j + 1}"><img src="${src}" alt=""></button>`).join("")}${btn("remove", "trash-2", "", "", "Удалить снимок")}</div>${btn("cut", "images", i.cut ? "Вернуть исходное фото" : "Убрать фон")}` : ""}
+ ${photos.length ? `<div class="photos">${photos.map((src, j) => `<button type="button" class="${j === i.cover ? "current" : ""}" data-a="cover:${j}" aria-label="Обложка ${j + 1}"><img src="${src}" alt=""></button>`).join("")}${btn("remove", "trash-2", "", "", "Удалить снимок")}</div>${btn("cut", "images", i.cut ? "Вернуть исходное фото" : "Выделить вещь")}` : ""}
  ${
    i.sprite == null
      ? `<div class="sources">${btn("camera", "camera", "Камера")}${btn("gallery", "images", "Фото")}${btn("link", "link", "Ссылка")}</div>
  <input hidden id="camera" type="file" accept="image/*" capture="environment"><input hidden id="gallery" type="file" accept="image/*" multiple>
- <small>Снимите вещь спереди, сзади и крупно бирку. Нажмите на фото, чтобы выбрать обложку.</small>`
+ <small>Снимите вещь спереди, сзади и крупно бирку. Нажмите на фото, чтобы выделить вещь для обложки.</small>`
      : ""
  }
  ${field("name", "Название", i.name, "Например, кеды Samba")}
@@ -303,10 +303,10 @@ async function resize(file) {
 }
 async function removeBg() {
   const { cut } = await import("./cut.js");
-  draft.cut = await cut(draft.photos[draft.cover]);
+  draft.cut = await cut(draft.photos[draft.cover], draft.type);
 }
-async function prepareCover() {
-  draft.cover = 0;
+async function prepareCover(index = 0) {
+  draft.cover = index;
   try {
     await removeBg();
   } catch {
@@ -341,14 +341,29 @@ async function analyze(redraw = true) {
     if (k === "url" && !answer[k].startsWith("https://")) continue;
     draft[k] = answer[k];
   }
-  if (Number.isInteger(answer.type) && types[answer.type])
+  if (
+    Number.isInteger(answer.type) &&
+    types[answer.type] &&
+    draft.type !== answer.type
+  ) {
     draft.type = answer.type;
+    if (photos?.length) await prepareCover(draft.cover);
+  }
   draft.analyzed = true;
   let message = "Карта готова. Проверьте описание.";
   if (photos && !photos.length && draft.sprite == null) {
     toast("Загружаю фотографии…");
     suggestions = await searchPhotos(draft, answer, resize);
     if (suggestions.length) {
+      const { cut } = await import("./cut.js");
+      for (const [index, option] of suggestions.entries()) {
+        toast(`Выделяю вещь · ${index + 1} из ${suggestions.length}`);
+        try {
+          option.cut = await cut(option.src, draft.type);
+        } catch (e) {
+          console.warn(e);
+        }
+      }
       editor();
       return;
     }
@@ -644,7 +659,8 @@ async function action(a, id, files) {
     draft.photos.push(option.src);
     draft.url = option.url;
     suggestions = [];
-    await prepareCover();
+    draft.cover = 0;
+    draft.cut = option.cut;
     return editor();
   }
   if (a === "delete")
@@ -739,6 +755,8 @@ dlg.onsubmit = (e) => {
 };
 dlg.onchange = (e) => {
   if (e.target.files?.length) run("photos", [...e.target.files]);
+  if (e.target.name === "type" && draft.photos?.length)
+    run("cover:" + draft.cover);
 };
 dlg.oncancel = (e) => {
   if (busy) e.preventDefault();

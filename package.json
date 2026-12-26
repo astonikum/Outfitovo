@@ -7,7 +7,9 @@
     "dev": "vite --port 1420 --strictPort",
     "tauri": "tauri",
     "build": "vite build",
-    "check-ui": "node scripts/background.js && node scripts/flow.js && node scripts/check-cut.js && node scripts/shots.js"
+    "check-ui": "node scripts/background.js && node scripts/flow.js && node scripts/check-cut.js && node scripts/shots.js",
+    "predev": "node scripts/ensure-model.js",
+    "prebuild": "node scripts/ensure-model.js"
   },
   "repository": {
     "type": "git",

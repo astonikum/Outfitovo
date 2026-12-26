@@ -3,15 +3,26 @@ import wasm from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 env.wasm.wasmPaths = { wasm: new URL(wasm, location.href).href };
 env.wasm.numThreads = 1;
 let model;
-export async function cut(src) {
+let worker;
+function segment(input, type) {
+  return new Promise((resolve, reject) => {
+    worker ??= new Worker(new URL("./clothes.worker.js", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = ({ data }) =>
+      data.error ? reject(Error(data.error)) : resolve(data);
+    worker.onerror = reject;
+    worker.postMessage({ input, type }, [input.buffer]);
+  });
+}
+export async function cut(src, type) {
   const img = new Image();
   img.src = src;
   await img.decode();
-  model ??= InferenceSession.create("/u2netp.onnx");
-  const session = await model;
+
   const canvas = document.createElement("canvas"),
     ctx = canvas.getContext("2d");
-  const n = 320,
+  const n = type == null ? 320 : 512,
     size = n * n;
   canvas.width = canvas.height = n;
   ctx.drawImage(img, 0, 0, n, n);
@@ -24,17 +35,34 @@ export async function cut(src) {
     for (let j = 0; j < size; j++)
       input[c * size + j] = (rgb[j * 4 + c] / 255 - mean) / std;
   }
+  if (type != null) {
+    const { mask, n: width, area, body } = await segment(input, type);
+    if (body < 30) return cut(src);
+    if (area < 40) throw Error("Не видно выбранную вещь");
+    const alpha = ctx.createImageData(width, width);
+    for (let j = 0; j < mask.length; j++) alpha.data[j * 4 + 3] = mask[j];
+    return crop(img, canvas, alpha);
+  }
+  model ??= InferenceSession.create("/u2netp.onnx");
+  const session = await model;
   const result = await session.run({
     [session.inputNames[0]]: new Tensor("float32", input, [1, 3, n, n]),
   });
   const mask = result[session.outputNames[0]].data;
+  for (let j = 0; j < size; j++) rgb[j * 4 + 3] = (mask[j] - 0.18) * 400;
+  return crop(img, canvas, frame);
+}
+function crop(img, canvas, frame) {
+  const n = frame.width,
+    size = n * n;
+  canvas.width = canvas.height = n;
+  const ctx = canvas.getContext("2d");
   let x = n,
     y = n,
     right = 0,
     bottom = 0;
   for (let j = 0; j < size; j++) {
-    rgb[j * 4 + 3] = (mask[j] - 0.18) * 400;
-    if (mask[j] > 0.4) {
+    if (frame.data[j * 4 + 3] > 88) {
       x = Math.min(x, j % n);
       y = Math.min(y, Math.floor(j / n));
       right = Math.max(right, j % n);
