@@ -122,7 +122,10 @@ await p.route("**/api/style", (r) =>
     json: {
       name: "Куртка",
       images: ["https://shop.example/expired.jpg"],
-      sources: ["https://shop.example/item/12"],
+      sources: [
+        "https://shop.example/item/12",
+        "https://second.example/item/12",
+      ],
     },
   }),
 );
@@ -131,8 +134,21 @@ await p.route("**/api/product", (r) =>
     ? r.fulfill({ status: 404 })
     : r.fallback(),
 );
+const second = p.waitForRequest(
+  (r) =>
+    r.url().endsWith("/api/product") &&
+    r.postDataJSON().url === "https://second.example/jacket.jpg",
+);
 await tap("analyze");
 await wait();
+await second;
+assert.equal(await p.locator(".suggestions img").count(), 1);
+assert.ok(
+  (await p.locator(".suggestions img").getAttribute("src")).startsWith(
+    "data:image/jpeg",
+  ),
+);
+await p.screenshot({ path: "docs/standalone.png" });
 await tap("pick:0");
 await wait();
 assert.equal(await p.inputValue("[name=name]"), "Куртка J12");
@@ -143,5 +159,10 @@ assert.ok(
     "data:image/png",
   ),
 );
+const previous = await p.locator(".preview img").getAttribute("src");
+await tap("morePhotos");
+await wait();
+assert.equal(await p.locator(".preview img").getAttribute("src"), previous);
+assert.equal(await p.locator(".suggestions img").count(), 0);
 console.log("ok");
 await b.close();

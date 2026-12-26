@@ -774,3 +774,12 @@ main > header {
     animation: none;
   }
 }
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.choice button {
+  font-size: 13px;
+  color: var(--gray);
+}

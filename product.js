@@ -1,5 +1,7 @@
 import { ai } from "./stylist.js";
 
+export const photoPrompt =
+  "Ищи фотографии именно этой модели по бренду, названию и артикулу на русском и английском. Используй веб-поиск. Главная цель — фото вещи целиком без человека: каталожное фото, flat lay, packshot, на вешалке, спереди и сзади. Проверь разные магазины, ресейл и маркетплейсы. Для русских запросов включи профильные разделы каталога Hoolly с точными совпадениями и принтами. Не путай худи со свитшотом без капюшона. Не останавливайся на первом результате. Извлеки доступные прямые ссылки на изображения с CDN, в том числе из галерей и метаданных. Исключи бирки, фрагменты, коллажи и другие модели. Снимки на человеке ставь последними. Пропускай неподтверждённые ссылки. Верни images (массив до 16 прямых HTTPS URL фотографий в порядке приоритета), sources (до 8 HTTPS страниц товара с фотографиями на разных сайтах, включая подходящие каталоги с подписями к изображениям). Если цвет не задан, можно показать разные цвета точной модели. Если задан, учитывай его.";
 export function productUrl(text) {
   const raw = text
     .match(/https?:\/\/[^\s<>"«»]+/i)?.[0]
@@ -68,7 +70,7 @@ export function parsePage(html, url, query = "") {
   if (query && !p && !meta("og:type")?.startsWith("product")) {
     const words = query.toLowerCase().match(/[\p{L}\d]{3,}/gu) || [];
     const matches = [];
-    let best = 2;
+    let best = Math.max(2, Math.ceil(words.length * 0.75));
     for (const img of doc.querySelectorAll("img[alt]")) {
       const label = img.alt.toLowerCase();
       const src = img.getAttribute("data-src") || img.getAttribute("src");
@@ -84,7 +86,15 @@ export function parsePage(html, url, query = "") {
   }
   if (!p && !meta("og:image") && !meta("twitter:image")) return {};
   p = p || {};
-  const images = [p.image, meta("og:image"), meta("twitter:image")]
+  const images = [
+    p.image,
+    ...Array.from(
+      doc.querySelectorAll(
+        'meta[property="og:image"],meta[property="og:image:url"],meta[name="twitter:image"]',
+      ),
+      (m) => m.content,
+    ),
+  ]
     .flat()
     .map((i) => i?.contentUrl || i?.url || i)
     .filter((i) => typeof i === "string" && i && URL.canParse(i, url))
@@ -158,14 +168,6 @@ export async function importProduct(draft, categories, resize) {
       .map(([k, v]) => k + " — " + v)
       .join(", ");
   const first = !draft.photos.length;
-  const count = await addPhotos(
-    draft,
-    [
-      ...(page.images || []),
-      ...(Array.isArray(result.images) ? result.images : []),
-    ],
-    resize,
-  );
   for (const k of ["name", "aliases", "material", "color", "style", "info"]) {
     const v = ["aliases", "material"].includes(k)
       ? page[k] || result[k]
@@ -177,58 +179,100 @@ export async function importProduct(draft, categories, resize) {
     draft.type = result.type;
   draft.url = url;
   draft.analyzed = !!result.name;
-  return count;
-}
-
-async function addPhotos(draft, images, resize) {
-  const urls = [...new Set(images)]
-    .filter((s) => typeof s === "string" && s.startsWith("https://"))
-    .slice(0, 8);
-  const before = draft.photos.length;
-  for (let j = 0; j < urls.length && draft.photos.length < 8; j += 3) {
-    const batch = await Promise.allSettled(
-      urls
-        .slice(j, j + 3)
-        .map(async (src) => resize(await resource(src, true))),
-    );
-    for (const r of batch)
-      if (
-        r.status === "fulfilled" &&
-        draft.photos.length < 8 &&
-        !draft.photos.includes(r.value)
-      )
-        draft.photos.push(r.value);
-  }
-  return draft.photos.length - before;
-}
-export async function searchPhotos(draft, answer, resize) {
-  const count = await addPhotos(
-    draft,
-    Array.isArray(answer.images) ? answer.images : [],
+  const urls = [...(page.images || []), ...list(result.images)];
+  const photos = await downloadPhotos(
+    urls.map((src) => ({ src, url })),
+    draft.photos,
     resize,
   );
-  if (count) return [];
-  const pages = [
-    ...new Set([
-      draft.url,
-      ...(Array.isArray(answer.sources) ? answer.sources : []),
-    ]),
-  ]
-    .filter((s) => typeof s === "string" && s.startsWith("https://"))
-    .slice(0, 3);
+  if (first && photos.length > 1) await rankPhotos(photos, draft.type);
+  const added = photos.slice(0, 8 - draft.photos.length);
+  draft.photos.push(...added.map((p) => p.src));
+  return added.length;
+}
+
+function list(value) {
+  return Array.isArray(value) ? value : [];
+}
+function https(url) {
+  return typeof url === "string" && url.startsWith("https://");
+}
+async function downloadPhotos(candidates, existing, resize) {
+  const seen = new Set(existing),
+    photos = [];
+  const links = [
+    ...new Map(
+      candidates.filter((c) => https(c.src)).map((c) => [c.src, c]),
+    ).values(),
+  ].slice(0, 20);
+  for (let j = 0; j < links.length; j += 5) {
+    const batch = await Promise.allSettled(
+      links
+        .slice(j, j + 5)
+        .map(async ({ src, url }) => ({
+          url,
+          src: await resize(await resource(src, true)),
+        })),
+    );
+    for (const r of batch) {
+      if (r.status !== "fulfilled" || seen.has(r.value.src)) continue;
+      seen.add(r.value.src);
+      photos.push(r.value);
+    }
+  }
+  return photos;
+}
+async function rankPhotos(options, type) {
+  if (!options.length) return;
+  const { inspect } = await import("./cut.js");
+  for (const option of options) {
+    try {
+      Object.assign(option, await inspect(option.src, type));
+    } catch {
+      option.person = true;
+      option.quality = 0;
+    }
+  }
+  options.sort(
+    (a, b) =>
+      Number(a.person) - Number(b.person) ||
+      Number(b.area > 0.06) - Number(a.area > 0.06) ||
+      b.quality - a.quality,
+  );
+}
+export async function searchPhotos(draft, answer, resize) {
+  const hoodie = /худи|hoodie/i.test(draft.name + " " + draft.aliases);
+  const pages = [...new Set([draft.url, answer.url, ...list(answer.sources)])]
+    .filter((url) => https(url) && !(hoodie && /crewneck/i.test(url)))
+    .slice(0, 8);
   const query = draft.name || draft.aliases;
   const results = await Promise.all(
     pages.map((link) => resource(link, false, query).catch(() => ({}))),
   );
-  const options = [];
-  for (const [index, page] of [...results.entries()].sort(
-    (a, b) => (b[1].score || 0) - (a[1].score || 0),
-  )) {
-    if (!page.images?.length) continue;
-    const choice = { photos: [] };
-    await addPhotos(choice, page.images, resize);
-    for (const src of choice.photos) options.push({ src, url: pages[index] });
-    if (options.length) break;
+  const candidates = [];
+  const groups = [list(answer.images), ...results.map((r) => r.images || [])];
+  // Interleave galleries so one seller cannot consume the entire download budget.
+  for (let j = 0; j < 16; j++)
+    for (const [i, images] of groups.entries()) {
+      if (images[j])
+        candidates.push({
+          src: images[j],
+          url: pages[i - 1] || answer.url || "",
+        });
+    }
+  const options = await downloadPhotos(candidates, draft.photos, resize);
+  await rankPhotos(options, draft.type);
+  const standalone = options.filter((o) => !o.person && o.quality >= 120);
+  if (standalone.length) return standalone.slice(0, 8);
+  const { cut } = await import("./cut.js");
+  const fallback = [];
+  for (const option of options
+    .filter((o) => o.person && o.area > 0.005)
+    .slice(0, 4)) {
+    try {
+      option.cut = await cut(option.src, draft.type);
+      fallback.push(option);
+    } catch {}
   }
-  return options;
+  return fallback;
 }

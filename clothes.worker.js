@@ -5,12 +5,17 @@ env.wasm.wasmPaths = { wasm: new URL(wasm, location.href).href };
 env.wasm.numThreads = 1;
 const labels = [[4], [4], [5, 6], [9, 10], [16], [1, 3, 8, 17], [7]];
 let model;
-self.onmessage = async ({ data: { input, type } }) => {
+self.onmessage = async ({ data: { input, type, resolution } }) => {
   try {
     model ??= InferenceSession.create("/segformer.onnx");
     const session = await model;
     const result = await session.run({
-      [session.inputNames[0]]: new Tensor("float32", input, [1, 3, 512, 512]),
+      [session.inputNames[0]]: new Tensor("float32", input, [
+        1,
+        3,
+        resolution,
+        resolution,
+      ]),
     });
     const { dims, data } = result[session.outputNames[0]];
     const n = dims[3],

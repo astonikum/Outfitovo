@@ -1,6 +1,11 @@
 import "@fontsource-variable/manrope";
 import "./style.css";
-import { importProduct, productUrl, searchPhotos } from "./product.js";
+import {
+  importProduct,
+  productUrl,
+  searchPhotos,
+  photoPrompt,
+} from "./product.js";
 import { get, set } from "idb-keyval";
 import {
   createIcons,
@@ -251,7 +256,7 @@ function editor() {
   sheet(
     find(i.id) ? "Карточка вещи" : "Новая вещь",
     `
- ${!photos.length && suggestions.length ? `<b>Какое фото подходит?</b><div class="suggestions">${suggestions.map(({ src, cut }, j) => `<button type="button" data-a="pick:${j}" aria-label="Выбрать фото ${j + 1}"><img src="${cut || src}" alt=""></button>`).join("")}</div><small>Нажмите на фото, чтобы добавить его к вещи.</small>` : ""}
+ ${suggestions.length ? `<div class="choice"><b>${suggestions[0].cut ? "Фото с модели" : "Выберите обложку"}</b>${btn("dismiss", "", "Отмена")}</div><div class="suggestions">${suggestions.map(({ src, cut }, j) => `<button type="button" data-a="pick:${j}" aria-label="Выбрать фото ${j + 1}"><img src="${cut || src}" alt=""></button>`).join("")}</div><small>${suggestions[0].cut ? "Отдельных фото не нашлось. Вещь выделена из снимка с человеком." : "Нажмите на фото, чтобы сделать его обложкой."}</small>` : ""}
  ${i.sprite != null || photos.length ? `<div class="preview">${picture(i)}</div>` : ""}
  ${photos.length ? `<div class="photos">${photos.map((src, j) => `<button type="button" class="${j === i.cover ? "current" : ""}" data-a="cover:${j}" aria-label="Обложка ${j + 1}"><img src="${src}" alt=""></button>`).join("")}${btn("remove", "trash-2", "", "", "Удалить снимок")}</div>${btn("cut", "images", i.cut ? "Вернуть исходное фото" : "Выделить вещь")}` : ""}
  ${
@@ -262,6 +267,7 @@ function editor() {
      : ""
  }
  ${field("name", "Название", i.name, "Например, кеды Samba")}
+ ${i.sprite == null && photos.length && photos.length < 8 ? btn("morePhotos", "search", "Найти другие фото", "assist") + "<small>VibeCode получит название, бренд, цвет и ссылку. Ваши фотографии останутся на устройстве.</small>" : ""}
  ${field("aliases", "Бренд, артикул и другие названия", i.aliases, "Adidas, B75806")}
  ${field("url", "Ссылка на товар", i.url, "https://…", "url")}
  ${i.sprite == null ? btn("import", "link", "Загрузить из магазина", "assist") + "<small>Ссылка и данные товара передаются VibeCode. Добавятся фото и недостающие характеристики.</small>" : ""}
@@ -318,7 +324,8 @@ async function analyze(redraw = true) {
   if (!photos?.length && !data.name && !data.url && !data.aliases)
     throw Error("Добавьте фото, название или ссылку");
   const answer = await ai(
-    'Все фото одной вещи. Составь карту по фото, бирке, названиям и ссылке. Если бренд известен или фото нет, обязательно используй веб-поиск. Если фото нет, найди фотографии точной модели с разных сторон, включая принт и спину. Проверь магазины и объявления о продаже этой модели, если её нет на официальном сайте. Не выдумывай ссылки и не подменяй вещь похожей. Если различаются только цвета, укажи страницы всех вариантов в sources, включая каталоги с фотографиями (для русских запросов проверь также Hoolly), а images оставь пустым. Верни {"name":"короткое название","images":["прямые HTTPS URL фотографий товара с CDN продавца"],"sources":["до трёх ссылок на страницы с фото этой модели"],"material":"подтверждённый состав","aliases":"бренд и модель","color":"","style":"","type":0,"info":"крой, материал, погода, сочетаемость, неопределённости","url":"подтверждённая HTTPS страница точной модели или пусто"}. Не выдумывай марку. type — индекс с нуля в categories.',
+    'Все фото одной вещи. Составь карту по фото, бирке, названиям и ссылке. Если бренд известен или фото нет, обязательно используй веб-поиск. Верни {"name":"короткое название","material":"подтверждённый состав","aliases":"бренд и модель","color":"","style":"","type":0,"info":"крой, материал, погода, сочетаемость, неопределённости","url":"подтверждённая HTTPS страница точной модели или пусто"}. Не выдумывай марку. type — индекс с нуля в categories. ' +
+      (!photos?.length ? photoPrompt : ""),
     { ...data, categories: types },
     photos,
     true,
@@ -355,23 +362,10 @@ async function analyze(redraw = true) {
     toast("Загружаю фотографии…");
     suggestions = await searchPhotos(draft, answer, resize);
     if (suggestions.length) {
-      const { cut } = await import("./cut.js");
-      for (const [index, option] of suggestions.entries()) {
-        toast(`Выделяю вещь · ${index + 1} из ${suggestions.length}`);
-        try {
-          option.cut = await cut(option.src, draft.type);
-        } catch (e) {
-          console.warn(e);
-        }
-      }
       editor();
       return;
     }
-    const count = photos.length;
-    if (count) await prepareCover();
-    message = count
-      ? "Добавлено фото: " + count + ". Проверьте модель."
-      : "Фото не загрузились. Уточните артикул или добавьте снимок.";
+    message = "Фото не загрузились. Уточните артикул или добавьте снимок.";
   }
   if (redraw) {
     editor();
@@ -642,6 +636,7 @@ async function action(a, id, files) {
       throw Error(
         "Ссылка слишком длинная. Скопируйте короткую ссылку на товар.",
       );
+    suggestions = [];
     const cover = !draft.photos.length;
     toast("Загружаю товар…");
     const count = await importProduct(draft, types, resize);
@@ -654,13 +649,40 @@ async function action(a, id, files) {
     );
   }
   readDraft();
+  if (a === "dismiss") {
+    suggestions = [];
+    return editor();
+  }
+  if (a === "morePhotos") {
+    const { name, aliases, color, url } = draft;
+    if (!name && !aliases && !url) throw Error("Укажите название или бренд");
+    toast("Ищу фото вещи без человека…");
+    const answer = await ai(
+      photoPrompt + " Ответь только JSON.",
+      { name, aliases, color, url },
+      [],
+      true,
+    );
+    suggestions = await searchPhotos(draft, answer, resize);
+    if (!suggestions.length) return toast("Новых фото не найдено");
+    return editor();
+  }
   if (a === "pick") {
     const option = suggestions[id];
+    if (draft.photos.length >= 8) throw Error("До восьми фото на вещь");
     draft.photos.push(option.src);
-    draft.url = option.url;
+    if (!draft.url && option.url) draft.url = option.url;
     suggestions = [];
-    draft.cover = 0;
+    draft.cover = draft.photos.length - 1;
     draft.cut = option.cut;
+    if (!option.cut) {
+      const { cut } = await import("./cut.js");
+      try {
+        draft.cut = await cut(option.src);
+      } catch {
+        delete draft.cut;
+      }
+    }
     return editor();
   }
   if (a === "delete")
@@ -673,6 +695,7 @@ async function action(a, id, files) {
   if (a === "photos" || a === "cover" || a === "remove" || a === "cut") {
     if (a === "photos") {
       draft.analyzed = false;
+      suggestions = [];
       if (draft.photos.length + files.length > 8)
         throw Error("До восьми фото на вещь");
       for (const file of files) draft.photos.push(await resize(file));
