@@ -54,14 +54,22 @@ export default defineConfig(({ mode }) => {
                   signal: AbortSignal.timeout(90000),
                 },
               );
+              if (!response.ok)
+                return res
+                  .writeHead(
+                    [401, 402, 403, 413, 429, 504].includes(response.status)
+                      ? response.status
+                      : 502,
+                  )
+                  .end();
               const data = await response.json();
               const answer = data.output?.findLast((o) => o.type === "message")
                 ?.content?.[0]?.text;
               if (!answer) throw Error();
               res.setHeader("Content-Type", "text/plain; charset=utf-8");
               res.end(answer);
-            } catch {
-              res.writeHead(502).end();
+            } catch (error) {
+              res.writeHead(error.name === "TimeoutError" ? 504 : 502).end();
             }
           });
         },

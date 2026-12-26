@@ -18,7 +18,7 @@ try {
   await p.route("**/api/style", async (r) => {
     requests++;
     await promise;
-    await r.fulfill({ json: { ids: [6, 7, 8], why: "Новый комплект" } });
+    await r.fulfill({ json: { ids: [7, 8, 9], why: "Новый комплект" } });
   });
   await p.goto("http://localhost:1420/?demo");
   await tap("settings");
@@ -71,7 +71,26 @@ try {
   await p.reload();
   await p.getByText("Новый комплект", { exact: true }).waitFor();
   assert.equal(requests, 1);
-  console.log("Фоновый подбор и сохранение проверены");
+  await p.locator('[data-a="edit:6"]').waitFor();
+  for (const [reply, message] of [
+    [{ status: 429 }, "лимит запросов"],
+    [{ body: "bad json" }, "формат ответа"],
+    [{ json: { ids: [], why: "" } }, "не нашёл"],
+  ]) {
+    await p.route("**/api/style", (r) => r.fulfill(reply), { times: 1 });
+    await tap("shuffle");
+    await p.locator("[role=status]").filter({ hasText: message }).waitFor();
+    assert.equal(await p.locator(".why").innerText(), "Новый комплект");
+  }
+  await p.route(
+    "**/api/style",
+    (r) => r.fulfill({ json: { ids: ["1", 1, 500, "2"] } }),
+    { times: 1 },
+  );
+  await tap("shuffle");
+  await p.locator('[data-a="edit:0"]').waitFor();
+  assert.equal(await p.locator(".board .item").count(), 2);
+  console.log("Фоновый подбор и обработка ошибок проверены");
 } finally {
   await browser.close();
 }

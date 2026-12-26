@@ -135,6 +135,8 @@ const d = (await get(key)) ?? {
       }
     : null,
 };
+if (d.why === "ИИ недоступен. Показываю локальный подбор без анализа стиля.")
+  d.why = "Сохранён локальный образ. Нажмите на стрелки для нового подбора.";
 let page = "today",
   filter = -1,
   busy = false,
@@ -410,6 +412,17 @@ function suggest() {
       return;
     }
     stopSuggestion();
+    if (data.error) {
+      toast(
+        data.error +
+          (d.look.length
+            ? " Образ оставлен без изменений."
+            : data.look.length
+              ? " Выбран локальный вариант."
+              : ""),
+      );
+      if (d.look.length || !data.look.length) return;
+    }
     const ids = normalize(d.items, data.look);
     if (ids.length !== data.look.length)
       return toast("Доступность вещей изменилась. Повторите подбор.");
@@ -418,7 +431,7 @@ function suggest() {
     d.look = ids;
     d.why = data.why;
     if (page === "today") render();
-    else if (!dlg.open) toast("Образ готов");
+    else if (!dlg.open && !data.error) toast("Образ готов");
     try {
       await set(key, d);
     } catch {

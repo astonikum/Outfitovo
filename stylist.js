@@ -58,7 +58,20 @@ export async function ai(task, data, photos = [], search = false) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input, search }),
     });
-    if (!r.ok) throw Error("ИИ недоступен");
+    if (!r.ok) {
+      const messages = {
+        401: "VibeCode отклонил ключ.",
+        402: "Недостаточно средств на балансе VibeCode.",
+        403: "Доступ к стилисту запрещён.",
+        413: "Слишком большой запрос.",
+        429: "Достигнут лимит запросов VibeCode.",
+        503: "Ключ VibeCode не настроен.",
+        504: "Стилист не успел ответить.",
+      };
+      throw Error(
+        messages[r.status] || "Ошибка сервера стилиста (" + r.status + ").",
+      );
+    }
     raw = await r.text();
   } else if (typeof window === "undefined") {
     // Tauri exposes invoke only in the WebView. Pass the request through it.
@@ -66,7 +79,7 @@ export async function ai(task, data, photos = [], search = false) {
       self.onmessage = ({ data }) => resolve(data);
       self.postMessage({ request: { input, search } });
     });
-    if (!raw) throw Error("ИИ недоступен");
+    if (!raw) throw Error("Запрос к VibeCode не прошёл.");
   } else {
     const { invoke } = await import("@tauri-apps/api/core");
     raw = await invoke("style", { input, search });
