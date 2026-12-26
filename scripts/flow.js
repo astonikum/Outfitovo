@@ -113,5 +113,34 @@ await tap("closet");
 await p.getByRole("button", { name: "Куртка", exact: true }).tap();
 assert.equal(await p.inputValue("[name=color]"), "Коричневый");
 assert.equal(await p.locator(".photos img").count(), 1);
+await tap("close");
+await tap("add");
+await p.fill("[name=name]", "Куртка J12");
+await p.route("**/api/style", (r) =>
+  r.fulfill({
+    json: {
+      name: "Куртка",
+      images: ["https://shop.example/expired.jpg"],
+      sources: ["https://shop.example/item/12"],
+    },
+  }),
+);
+await p.route("**/api/product", (r) =>
+  r.request().postDataJSON().url.endsWith("expired.jpg")
+    ? r.fulfill({ status: 404 })
+    : r.fallback(),
+);
+await tap("analyze");
+await wait();
+await tap("pick:0");
+await wait();
+assert.equal(await p.inputValue("[name=name]"), "Куртка J12");
+assert.equal(await p.inputValue("[name=url]"), "https://shop.example/item/12");
+assert.equal(await p.locator(".photos img").count(), 1);
+assert.ok(
+  (await p.locator(".preview img").getAttribute("src")).startsWith(
+    "data:image/png",
+  ),
+);
 console.log("ok");
 await b.close();

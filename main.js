@@ -1,6 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./style.css";
-import { importProduct, productUrl } from "./product.js";
+import { importProduct, productUrl, searchPhotos } from "./product.js";
 import { get, set } from "idb-keyval";
 import {
   createIcons,
@@ -187,7 +187,9 @@ function render() {
 }
 render();
 import { normalize, local, ai, forecast } from "./stylist.js";
-let draft, timer;
+let draft,
+  timer,
+  suggestions = [];
 function toast(t) {
   for (const msg of document.querySelectorAll("output,[role=status]"))
     msg.textContent = "";
@@ -237,6 +239,7 @@ function editor() {
   sheet(
     find(i.id) ? "Карточка вещи" : "Новая вещь",
     `
+ ${!photos.length && suggestions.length ? `<b>Какое фото подходит?</b><div class="suggestions">${suggestions.map(({ src }, j) => `<button type="button" data-a="pick:${j}" aria-label="Выбрать фото ${j + 1}"><img src="${src}" alt=""></button>`).join("")}</div><small>Нажмите на фото, чтобы добавить его к вещи.</small>` : ""}
  ${i.sprite != null || photos.length ? `<div class="preview">${picture(i)}</div>` : ""}
  ${photos.length ? `<div class="photos">${photos.map((src, j) => `<button type="button" class="${j === i.cover ? "current" : ""}" data-a="cover:${j}" aria-label="Обложка ${j + 1}"><img src="${src}" alt=""></button>`).join("")}${btn("remove", "trash-2", "", "", "Удалить снимок")}</div>${btn("cut", "images", i.cut ? "Вернуть исходное фото" : "Убрать фон")}` : ""}
  ${
@@ -252,7 +255,7 @@ function editor() {
  ${i.sprite == null ? btn("import", "link", "Загрузить из магазина", "assist") + "<small>Ссылка и данные товара передаются VibeCode. Добавятся фото и недостающие характеристики.</small>" : ""}
  ${i.url?.startsWith("https://") ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Сверить с товаром ↗</a>` : ""}
  ${btn("analyze", "sparkles", "Заполнить с ИИ", "assist")}
- <small>Фото и описание получит VibeCode. Для брендовых вещей ИИ поищет модель в интернете. Проверьте совпадение.</small>
+ <small>Фото и описание получит VibeCode. По названию и бренду ИИ поищет описание и фото. Проверьте совпадение.</small>
  <label class="toggle"><input type="checkbox" name="auto" ${(i.auto ?? d.auto) ? "checked" : ""}>Анализировать новые вещи при сохранении</label>
  <small>Также включит ИИ-подбор по гардеробу, планам, прогнозу и отзывам.</small>
  ${select("type", "Категория", types, i.type)}
@@ -293,17 +296,33 @@ async function removeBg() {
   const { cut } = await import("./cut.js");
   draft.cut = await cut(draft.photos[draft.cover]);
 }
+async function prepareCover() {
+  draft.cover = 0;
+  try {
+    await removeBg();
+  } catch {
+    delete draft.cut;
+  }
+}
 async function analyze(redraw = true) {
   const { photos, cut, auto, analyzed, memory, note, ...data } = draft;
   if (!photos?.length && !data.name && !data.url && !data.aliases)
     throw Error("Добавьте фото, название или ссылку");
   const answer = await ai(
-    'Все фото одной вещи. Составь карту по фото, бирке, названиям и ссылке. Если бренд или ссылка известны, обязательно используй веб-поиск для проверки. Верни {"name":"короткое название","aliases":"бренд и модель","color":"","style":"","type":0,"info":"крой, материал, погода, сочетаемость, неопределённости","url":"подтверждённая HTTPS страница точной модели или пусто"}. Не выдумывай марку. type — индекс с нуля в categories.',
+    'Все фото одной вещи. Составь карту по фото, бирке, названиям и ссылке. Если бренд известен или фото нет, обязательно используй веб-поиск. Если фото нет, найди фотографии точной модели с разных сторон, включая принт и спину. Проверь магазины и объявления о продаже этой модели, если её нет на официальном сайте. Не выдумывай ссылки и не подменяй вещь похожей. Если различаются только цвета, укажи страницы всех вариантов в sources, включая каталоги с фотографиями (для русских запросов проверь также Hoolly), а images оставь пустым. Верни {"name":"короткое название","images":["прямые HTTPS URL фотографий товара с CDN продавца"],"sources":["до трёх ссылок на страницы с фото этой модели"],"material":"подтверждённый состав","aliases":"бренд и модель","color":"","style":"","type":0,"info":"крой, материал, погода, сочетаемость, неопределённости","url":"подтверждённая HTTPS страница точной модели или пусто"}. Не выдумывай марку. type — индекс с нуля в categories.',
     { ...data, categories: types },
     photos,
     true,
   );
-  for (const k of ["name", "color", "style", "info", "aliases", "url"]) {
+  for (const k of [
+    "name",
+    "color",
+    "style",
+    "info",
+    "aliases",
+    "url",
+    "material",
+  ]) {
     if (
       typeof answer[k] !== "string" ||
       !answer[k] ||
@@ -316,7 +335,24 @@ async function analyze(redraw = true) {
   if (Number.isInteger(answer.type) && types[answer.type])
     draft.type = answer.type;
   draft.analyzed = true;
-  if (redraw) editor();
+  let message = "Карта готова. Проверьте описание.";
+  if (photos && !photos.length && draft.sprite == null) {
+    toast("Загружаю фотографии…");
+    suggestions = await searchPhotos(draft, answer, resize);
+    if (suggestions.length) {
+      editor();
+      return;
+    }
+    const count = photos.length;
+    if (count) await prepareCover();
+    message = count
+      ? "Добавлено фото: " + count + ". Проверьте модель."
+      : "Фото не загрузились. Уточните артикул или добавьте снимок.";
+  }
+  if (redraw) {
+    editor();
+    toast(message);
+  }
 }
 async function save() {
   await set(key, d);
@@ -416,6 +452,7 @@ async function action(a, id, files) {
     return;
   }
   if (a === "add" || a === "edit") {
+    suggestions = [];
     draft = structuredClone(
       find(id) || { id: Date.now(), type: 1, wear: 0, photos: [], cover: 0 },
     );
@@ -534,12 +571,7 @@ async function action(a, id, files) {
     const cover = !draft.photos.length;
     toast("Загружаю товар…");
     const count = await importProduct(draft, types, resize);
-    if (cover && count) {
-      draft.cover = 0;
-      try {
-        await removeBg();
-      } catch {}
-    }
+    if (cover && count) await prepareCover();
     editor();
     return toast(
       count
@@ -548,6 +580,14 @@ async function action(a, id, files) {
     );
   }
   readDraft();
+  if (a === "pick") {
+    const option = suggestions[id];
+    draft.photos.push(option.src);
+    draft.url = option.url;
+    suggestions = [];
+    await prepareCover();
+    return editor();
+  }
   if (a === "delete")
     return sheet(
       "Удалить вещь?",
@@ -584,11 +624,16 @@ async function action(a, id, files) {
     return;
   }
   if (a === "analyze") {
-    if (draft.url && !draft.photos?.length && draft.sprite == null)
+    if (
+      draft.url &&
+      !draft.name &&
+      !draft.aliases &&
+      !draft.photos?.length &&
+      draft.sprite == null
+    )
       return action("import");
     toast("Анализирую вещь…");
-    await analyze();
-    return toast("Карта готова. Проверьте описание.");
+    return analyze();
   }
   if (a === "save") {
     if (draft.url && !draft.name.trim() && draft.sprite == null)
@@ -596,6 +641,7 @@ async function action(a, id, files) {
     if (draft.auto && !draft.analyzed && !find(draft.id)) {
       toast("Составляю карту вещи…");
       await analyze(false);
+      if (suggestions.length) return;
     }
     if (!draft.name.trim()) throw Error("Укажите название или заполните с ИИ");
     if (draft.url && !/^https?:\/\//i.test(draft.url))

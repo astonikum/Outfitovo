@@ -18,7 +18,7 @@ export function productUrl(text) {
   url.hash = "";
   return url.href;
 }
-async function resource(url, image = false) {
+async function resource(url, image = false, query = "") {
   let data;
   if (import.meta.env.DEV) {
     const r = await fetch("/api/product", {
@@ -34,14 +34,14 @@ async function resource(url, image = false) {
   }
   const bytes = Uint8Array.from(atob(data.body), (s) => s.charCodeAt(0));
   if (image) return new Blob([bytes], { type: data.mime });
-  return parsePage(new TextDecoder().decode(bytes), data.url);
+  return parsePage(new TextDecoder().decode(bytes), data.url, query);
 }
 function plain(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
   return t.content.textContent.replace(/\s+/g, " ").trim();
 }
-export function parsePage(html, url) {
+export function parsePage(html, url, query = "") {
   // A template keeps third-party scripts, frames and images inert.
   const t = document.createElement("template");
   t.innerHTML = html;
@@ -64,6 +64,23 @@ export function parsePage(html, url) {
         );
       if (p) break;
     } catch {}
+  }
+  if (query && !p && !meta("og:type")?.startsWith("product")) {
+    const words = query.toLowerCase().match(/[\p{L}\d]{3,}/gu) || [];
+    const matches = [];
+    let best = 2;
+    for (const img of doc.querySelectorAll("img[alt]")) {
+      const label = img.alt.toLowerCase();
+      const src = img.getAttribute("data-src") || img.getAttribute("src");
+      const score = words.filter((w) => label.includes(w)).length;
+      if (!src || !URL.canParse(src, url) || score < best) continue;
+      if (score > best) {
+        best = score;
+        matches.length = 0;
+      }
+      matches.push(new URL(src, url).href);
+    }
+    return { images: matches, score: best };
   }
   if (!p && !meta("og:image") && !meta("twitter:image")) return {};
   p = p || {};
@@ -141,12 +158,30 @@ export async function importProduct(draft, categories, resize) {
       .map(([k, v]) => k + " — " + v)
       .join(", ");
   const first = !draft.photos.length;
-  const urls = [
-    ...new Set([
+  const count = await addPhotos(
+    draft,
+    [
       ...(page.images || []),
       ...(Array.isArray(result.images) ? result.images : []),
-    ]),
-  ]
+    ],
+    resize,
+  );
+  for (const k of ["name", "aliases", "material", "color", "style", "info"]) {
+    const v = ["aliases", "material"].includes(k)
+      ? page[k] || result[k]
+      : result[k] || page[k];
+    if (!draft[k] && typeof v === "string")
+      draft[k] = v.slice(0, k === "info" ? 4000 : 1000);
+  }
+  if (first && Number.isInteger(result.type) && categories[result.type])
+    draft.type = result.type;
+  draft.url = url;
+  draft.analyzed = !!result.name;
+  return count;
+}
+
+async function addPhotos(draft, images, resize) {
+  const urls = [...new Set(images)]
     .filter((s) => typeof s === "string" && s.startsWith("https://"))
     .slice(0, 8);
   const before = draft.photos.length;
@@ -164,16 +199,36 @@ export async function importProduct(draft, categories, resize) {
       )
         draft.photos.push(r.value);
   }
-  for (const k of ["name", "aliases", "material", "color", "style", "info"]) {
-    const v = ["aliases", "material"].includes(k)
-      ? page[k] || result[k]
-      : result[k] || page[k];
-    if (!draft[k] && typeof v === "string")
-      draft[k] = v.slice(0, k === "info" ? 4000 : 1000);
-  }
-  if (first && Number.isInteger(result.type) && categories[result.type])
-    draft.type = result.type;
-  draft.url = url;
-  draft.analyzed = !!result.name;
   return draft.photos.length - before;
+}
+export async function searchPhotos(draft, answer, resize) {
+  const count = await addPhotos(
+    draft,
+    Array.isArray(answer.images) ? answer.images : [],
+    resize,
+  );
+  if (count) return [];
+  const pages = [
+    ...new Set([
+      draft.url,
+      ...(Array.isArray(answer.sources) ? answer.sources : []),
+    ]),
+  ]
+    .filter((s) => typeof s === "string" && s.startsWith("https://"))
+    .slice(0, 3);
+  const query = draft.name || draft.aliases;
+  const results = await Promise.all(
+    pages.map((link) => resource(link, false, query).catch(() => ({}))),
+  );
+  const options = [];
+  for (const [index, page] of [...results.entries()].sort(
+    (a, b) => (b[1].score || 0) - (a[1].score || 0),
+  )) {
+    if (!page.images?.length) continue;
+    const choice = { photos: [] };
+    await addPhotos(choice, page.images, resize);
+    for (const src of choice.photos) options.push({ src, url: pages[index] });
+    if (options.length) break;
+  }
+  return options;
 }
