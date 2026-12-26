@@ -1,3 +1,4 @@
+mod product;
 use serde_json::{Value, json};
 #[tauri::command]
 async fn style(input: Value, search: bool) -> Result<String, ()> {
@@ -32,7 +33,7 @@ async fn style(input: Value, search: bool) -> Result<String, ()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![style])
+        .invoke_handler(tauri::generate_handler![style, product::product])
         .run(tauri::generate_context!())
         .expect("Не удалось запустить Аутфитово");
 }

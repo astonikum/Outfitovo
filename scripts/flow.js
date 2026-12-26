@@ -72,5 +72,46 @@ await p.check("[name=wash]");
 await tap("save");
 await wait();
 assert.equal(await p.locator(".board").count(), 0);
+await tap("add");
+await tap("link");
+await p.fill("[name=source]", "Куртка https://shop.example/item/12");
+await p.waitForTimeout(500);
+await p.screenshot({ path: "docs/import.png" });
+await p.route("**/api/style", (r) => r.fulfill({ body: "{}" }));
+await p.route("**/api/product", (r) => {
+  const { image, url } = r.request().postDataJSON();
+  const product = {
+    "@type": "Product",
+    name: "Куртка",
+    sku: "J12",
+    material: "Искусственная замша",
+    image: ["/jacket.jpg"],
+    color: "Коричневый",
+  };
+  const html =
+    '<script type="application/ld+json">' +
+    JSON.stringify(product) +
+    "</script>";
+  return r.fulfill({
+    json: {
+      url,
+      mime: image ? "image/png" : "text/html",
+      body: image ? jacket : Buffer.from(html).toString("base64"),
+    },
+  });
+});
+await tap("import");
+await wait();
+assert.equal(await p.inputValue("[name=material]"), "Искусственная замша");
+assert.equal(await p.inputValue("[name=aliases]"), "J12");
+assert.equal(await p.locator(".photos img").count(), 1);
+assert.equal(await p.inputValue("[name=url]"), "https://shop.example/item/12");
+await tap("save");
+await wait();
+await p.reload();
+await tap("closet");
+await p.getByRole("button", { name: "Куртка", exact: true }).tap();
+assert.equal(await p.inputValue("[name=color]"), "Коричневый");
+assert.equal(await p.locator(".photos img").count(), 1);
 console.log("ok");
 await b.close();

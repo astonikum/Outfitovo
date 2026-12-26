@@ -1,3 +1,4 @@
+import { download } from "./product-fetch.js";
 import { defineConfig, loadEnv } from "vite";
 export default defineConfig(({ mode }) => {
   const { VIBECODE_KEY } = loadEnv(mode, process.cwd(), "VIBECODE_");
@@ -7,7 +8,8 @@ export default defineConfig(({ mode }) => {
       {
         name: "local-stylist",
         configureServer(server) {
-          server.middlewares.use("/api/style", async (req, res) => {
+          server.middlewares.use("/api", async (req, res, next) => {
+            if (!["/style", "/product"].includes(req.url)) return next();
             if (
               req.method !== "POST" ||
               req.headers.origin !== "http://localhost:1420" ||
@@ -15,7 +17,7 @@ export default defineConfig(({ mode }) => {
               req.headers["content-type"] !== "application/json"
             )
               return res.writeHead(403).end();
-            if (!VIBECODE_KEY) return res.writeHead(503).end();
+
             try {
               let raw = "";
               req.setEncoding("utf8");
@@ -23,6 +25,17 @@ export default defineConfig(({ mode }) => {
                 raw += part;
                 if (raw.length > 16000000) return res.writeHead(413).end();
               }
+              if (req.url === "/product") {
+                const { url, image } = JSON.parse(raw);
+                const data = await download(
+                  url,
+                  image,
+                  AbortSignal.timeout(12000),
+                );
+                res.setHeader("Content-Type", "application/json");
+                return res.end(JSON.stringify(data));
+              }
+              if (!VIBECODE_KEY) return res.writeHead(503).end();
               const { input, search } = JSON.parse(raw);
               const response = await fetch(
                 "https://vibecode.moe/v1/responses",

@@ -1,5 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./style.css";
+import { importProduct, productUrl } from "./product.js";
 import { get, set } from "idb-keyval";
 import {
   createIcons,
@@ -248,12 +249,14 @@ function editor() {
  ${field("name", "Название", i.name, "Например, кеды Samba")}
  ${field("aliases", "Бренд, артикул и другие названия", i.aliases, "Adidas, B75806")}
  ${field("url", "Ссылка на товар", i.url, "https://…", "url")}
+ ${i.sprite == null ? btn("import", "link", "Загрузить из магазина", "assist") + "<small>Ссылка и данные товара передаются VibeCode. Добавятся фото и недостающие характеристики.</small>" : ""}
  ${i.url?.startsWith("https://") ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Сверить с товаром ↗</a>` : ""}
  ${btn("analyze", "sparkles", "Заполнить с ИИ", "assist")}
  <small>Фото и описание получит VibeCode. Для брендовых вещей ИИ поищет модель в интернете. Проверьте совпадение.</small>
  <label class="toggle"><input type="checkbox" name="auto" ${(i.auto ?? d.auto) ? "checked" : ""}>Анализировать новые вещи при сохранении</label>
  <small>Также включит ИИ-подбор по гардеробу, планам, прогнозу и отзывам.</small>
  ${select("type", "Категория", types, i.type)}
+ ${field("material", "Состав и материалы", i.material, "Например, 100% хлопок")}
  ${field("color", "Цвет", i.color)}${field("style", "Стиль", i.style)}
  <label>Описание и сезон<textarea name="info">${esc(i.info)}</textarea></label>
  ${field("note", "Пожелания", i.note, "Не надевать в дождь")}
@@ -392,7 +395,8 @@ async function action(a, id, files) {
     scrollTo(0, 0);
     return;
   }
-  if (["close", "cancel"].includes(a)) return dlg.close();
+  if (["close", "cancel"].includes(a))
+    return $("[name=source]") ? editor() : dlg.close();
   if (a === "settings")
     return sheet(
       "Настройки",
@@ -496,10 +500,21 @@ async function action(a, id, files) {
   }
   if (a === "camera" || a === "gallery") return $("#" + a).click();
   if (a === "link") {
-    const link = $("[name=url]");
-    link.focus();
-    link.scrollIntoView({ block: "center" });
-    return;
+    readDraft();
+    sheet(
+      "Из магазина",
+      field(
+        "source",
+        "Ссылка или текст из «Поделиться»",
+        draft.url,
+        "https://…",
+      ) +
+        "<small>Загрузим фото, состав, цвет, бренд и артикул. Ссылку и данные товара получит VibeCode. Перед сохранением всё можно изменить.</small>" +
+        btn("back", "", "Вернуться к карточке"),
+      "import",
+      "Загрузить товар",
+    );
+    return $("[name=source]").focus();
   }
   if (a === "confirm") {
     d.items = d.items.filter((i) => i.id !== draft.id);
@@ -507,6 +522,30 @@ async function action(a, id, files) {
       .map((e) => ({ ...e, ids: e.ids.filter((n) => n !== draft.id) }))
       .filter((e) => e.ids.length);
     return suggest();
+  }
+  if (a === "back") return editor();
+  if (a === "import") {
+    if ($("[name=source]")) draft.url = productUrl(vals().source);
+    else readDraft();
+    if (draft.url.length > 1000)
+      throw Error(
+        "Ссылка слишком длинная. Скопируйте короткую ссылку на товар.",
+      );
+    const cover = !draft.photos.length;
+    toast("Загружаю товар…");
+    const count = await importProduct(draft, types, resize);
+    if (cover && count) {
+      draft.cover = 0;
+      try {
+        await removeBg();
+      } catch {}
+    }
+    editor();
+    return toast(
+      count
+        ? "Добавлено фото: " + count + ". Проверьте карточку."
+        : "Новых фото нет. Проверьте характеристики.",
+    );
   }
   readDraft();
   if (a === "delete")
@@ -545,11 +584,15 @@ async function action(a, id, files) {
     return;
   }
   if (a === "analyze") {
+    if (draft.url && !draft.photos?.length && draft.sprite == null)
+      return action("import");
     toast("Анализирую вещь…");
     await analyze();
     return toast("Карта готова. Проверьте описание.");
   }
   if (a === "save") {
+    if (draft.url && !draft.name.trim() && draft.sprite == null)
+      return action("import");
     if (draft.auto && !draft.analyzed && !find(draft.id)) {
       toast("Составляю карту вещи…");
       await analyze(false);
