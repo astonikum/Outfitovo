@@ -693,3 +693,84 @@ dialog:has(output:not(:empty)) output {
   background: white;
   border-radius: 16px;
 }
+main > header {
+  height: 46px;
+}
+.settings {
+  display: flex;
+  flex-direction: column;
+  margin-top: 24px;
+}
+.settings button,
+.settings label,
+.settings a {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 750;
+  min-height: 60px;
+  text-decoration: none;
+}
+.settings button span,
+.settings input,
+.settings a svg {
+  margin-left: auto;
+}
+.settings button span {
+  color: var(--gray);
+  overflow-wrap: anywhere;
+}
+.settings label,
+.settings a {
+  border-top: 1px solid #e8e6e2;
+  padding-top: 10px;
+  margin-top: 12px;
+}
+.settings input {
+  appearance: none;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  border-radius: 20px;
+  padding: 4px;
+  background: #d9d7d1;
+  cursor: pointer;
+}
+.settings input:checked {
+  background: var(--orange);
+}
+.settings input:before {
+  content: "";
+  display: block;
+  width: 24px;
+  height: 24px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.2s var(--ease);
+}
+.settings input:checked:before {
+  transform: translateX(20px);
+}
+.settings small {
+  line-height: 1.55;
+  padding: 0 12px 12px 0;
+}
+[data-a="shuffle"][aria-busy="true"] svg {
+  animation: spin 1.4s linear infinite;
+}
+[data-a="shuffle"][aria-busy="true"] {
+  color: var(--orange);
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-a="shuffle"][aria-busy="true"] svg {
+    animation: none;
+  }
+}

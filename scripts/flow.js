@@ -58,6 +58,7 @@ await p.screenshot({ path: "docs/card.png" });
 await tap("save");
 await wait();
 await p.reload();
+await tap("shuffle");
 await tap("wear");
 await tap("feedback");
 await p.fill("textarea", "Тепло");

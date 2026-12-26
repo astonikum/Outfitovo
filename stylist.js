@@ -60,6 +60,13 @@ export async function ai(task, data, photos = [], search = false) {
     });
     if (!r.ok) throw Error("ИИ недоступен");
     raw = await r.text();
+  } else if (typeof window === "undefined") {
+    // Tauri exposes invoke only in the WebView. Pass the request through it.
+    raw = await new Promise((resolve) => {
+      self.onmessage = ({ data }) => resolve(data);
+      self.postMessage({ request: { input, search } });
+    });
+    if (!raw) throw Error("ИИ недоступен");
   } else {
     const { invoke } = await import("@tauri-apps/api/core");
     raw = await invoke("style", { input, search });

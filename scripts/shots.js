@@ -19,6 +19,8 @@ const tap = (a) =>
     .locator('[data-a="' + a + '"]')
     .first()
     .tap();
+await tap("settings");
+await shot("settings");
 await tap("closet");
 await shot("closet");
 await tap("add");

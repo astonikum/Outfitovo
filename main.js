@@ -137,7 +137,8 @@ const d = (await get(key)) ?? {
 };
 let page = "today",
   filter = -1,
-  busy = false;
+  busy = false,
+  pending = null;
 const find = (id) => d.items.find((i) => i.id === Number(id));
 const picture = (i) =>
   i.sprite != null
@@ -151,7 +152,7 @@ function render() {
   const w = d.weather,
     look = d.look.map(find).filter(Boolean);
   main.innerHTML =
-    `<header><strong><img src="/icon.svg" alt="">Аутфитово</strong>${btn("settings", "sliders-horizontal", "", "", "Настройки")}</header>` +
+    `<header><strong><img src="/icon.svg" alt="">Аутфитово</strong></header>` +
     (page === "today"
       ? `<div class="row"><h1>Сегодня</h1><button data-a="weather">${icon("cloud-sun")}${w ? w.hours[0][1] + "°" : "Погода"}${icon("chevron-down")}</button></div>
  <button class="plan" data-a="plan">${esc(d.plan)}${icon("chevron-down")}</button>
@@ -176,18 +177,27 @@ function render() {
               )
               .join("") || "Пока пусто"
           }</section>`
-        : historyView());
+        : page === "settings"
+          ? settingsView()
+          : historyView());
   nav.innerHTML =
     btn("today", "sparkles", "Образ", page === "today" ? "selected" : "") +
     btn("closet", "shirt", "Гардероб", page === "closet" ? "selected" : "") +
     btn("add", "plus", "", "add", "Добавить вещь") +
     btn("history", "history", "История", page === "history" ? "selected" : "") +
-    btn("feedback", "message-circle", "Отзыв");
+    btn(
+      "settings",
+      "sliders-horizontal",
+      "Настройки",
+      page === "settings" ? "selected" : "",
+    );
+  updateButton();
   createIcons({ icons });
 }
 render();
-import { normalize, local, ai, forecast } from "./stylist.js";
-let draft,
+import { normalize, ai, forecast } from "./stylist.js";
+let feedbackIds,
+  draft,
   timer,
   suggestions = [];
 function toast(t) {
@@ -224,12 +234,12 @@ function weather() {
   const w = d.weather;
   sheet(
     "Погода",
-    field("city", "Город", w?.city, "Например, Казань") +
+    `<b>${esc(w?.city)}</b>` +
       (w
         ? `<table><thead><tr><th>Время</th><th>°C</th><th>Ощущ.</th><th>м/с</th><th>Осадки</th></tr></thead><tbody>${w.hours.map(([t, c, f, v, r]) => `<tr><td>${t}:00</td><td>${c}°</td><td>${f}°</td><td>${v}</td><td>${r}%</td></tr>`).join("")}</tbody></table>`
         : "") +
       '<small>Почасовой прогноз по городу от <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></small>',
-    "forecast",
+    "refresh",
     "Обновить прогноз",
   );
 }
@@ -256,8 +266,6 @@ function editor() {
  ${i.url?.startsWith("https://") ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Сверить с товаром ↗</a>` : ""}
  ${btn("analyze", "sparkles", "Заполнить с ИИ", "assist")}
  <small>Фото и описание получит VibeCode. По названию и бренду ИИ поищет описание и фото. Проверьте совпадение.</small>
- <label class="toggle"><input type="checkbox" name="auto" ${(i.auto ?? d.auto) ? "checked" : ""}>Анализировать новые вещи при сохранении</label>
- <small>Также включит ИИ-подбор по гардеробу, планам, прогнозу и отзывам.</small>
  ${select("type", "Категория", types, i.type)}
  ${field("material", "Состав и материалы", i.material, "Например, 100% хлопок")}
  ${field("color", "Цвет", i.color)}${field("style", "Стиль", i.style)}
@@ -273,8 +281,7 @@ function editor() {
 }
 function readDraft() {
   const f = vals();
-  draft.auto = !!f.auto;
-  delete f.auto;
+
   Object.assign(draft, f, { wash: !!f.wash, type: +f.type });
 }
 async function resize(file) {
@@ -355,54 +362,96 @@ async function analyze(redraw = true) {
   }
 }
 async function save() {
+  const valid = normalize(d.items, d.look);
+  if (valid.length !== d.look.length) {
+    d.look = valid;
+    d.why = "Часть вещей недоступна. Можно подобрать другой образ.";
+  }
   await set(key, d);
   dlg.close();
   render();
   if (page === "today") scrollTo(0, 0);
 }
-async function suggest(change = false) {
-  const available = d.items.filter((i) => !i.wash);
-  const previous = d.look;
-  d.look = local(d, change);
-  d.why = d.look.length
-    ? "Локальный подбор. Включите ИИ в настройках для персональных советов."
-    : "";
-  if (available.length && d.smart) {
-    toast("Подбираю образ…");
-    try {
-      const result = await ai(
-        'Подбери один комплект из доступных вещей. Учитывай стиль, гармонию цветов, планы, пожелания, отзывы, частоту ношения и динамику погоды [час,°C,ощущается,м/с,осадки %]. Не выдумывай погоду или вещи. Старайся реже повторяться. Не более одной вещи каждой категории. Если change=true, измени образ. Верни {"ids":[числовые id],"why":"совет до 105 символов, предупреди если чего-то не хватает"}.',
-        {
-          items: available.map(({ photos, cut, ...i }) => ({
-            ...i,
-            type: types[i.type],
-          })),
-          hours: d.weather?.hours,
-          plan: d.plan,
-          wish: d.wish,
-          change,
-          previous,
-        },
-      );
-      const ids = normalize(available, result.ids);
-      if (
-        !ids.length ||
-        ids.length !== result.ids.length ||
-        typeof result.why !== "string"
-      )
-        throw Error();
-      d.look = ids;
-      d.why = result.why;
-    } catch {
-      d.why = "ИИ недоступен. Показываю локальный подбор без анализа стиля.";
-    }
-  }
-  page = "today";
-  await save();
-  if (!available.length && d.items.length) toast("Нет доступных вещей");
+function stopSuggestion() {
+  pending?.terminate();
+  pending = null;
+  updateButton();
 }
+function updateButton() {
+  const button = main.querySelector('[data-a="shuffle"]');
+  if (!button) return;
+  button.disabled = !!pending;
+  button.setAttribute("aria-busy", String(!!pending));
+}
+function suggest() {
+  if (pending) return;
+  const items = d.items
+    .filter((i) => !i.wash)
+    .map(({ photos, cut, ...item }) => item);
+  if (!items.length) return toast("Нет доступных вещей");
+  const worker = new Worker(new URL("./outfit.worker.js", import.meta.url), {
+    type: "module",
+  });
+  pending = worker;
+  updateButton();
+  worker.onerror = () => {
+    stopSuggestion();
+    toast("Не удалось подобрать образ");
+  };
+  worker.onmessage = async ({ data }) => {
+    if (worker !== pending) return;
+    if (data.request) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        worker.postMessage(await invoke("style", data.request));
+      } catch {
+        worker.postMessage(null);
+      }
+      return;
+    }
+    stopSuggestion();
+    const ids = normalize(d.items, data.look);
+    if (ids.length !== data.look.length)
+      return toast("Доступность вещей изменилась. Повторите подбор.");
+    if (!ids.length)
+      return toast("Не удалось собрать комплект из доступных вещей");
+    d.look = ids;
+    d.why = data.why;
+    if (page === "today") render();
+    else if (!dlg.open) toast("Образ готов");
+    try {
+      await set(key, d);
+    } catch {
+      toast("Не удалось сохранить образ");
+    }
+  };
+  const { look, plan, wish, weather, smart } = d;
+  worker.postMessage({ types, d: { items, look, plan, wish, weather, smart } });
+}
+function settingsView() {
+  return `<div class="row"><h1>Настройки</h1></div>
+  <section class="settings">
+  <button data-a="city">${icon("map-pin")} Город <span>${esc(d.weather?.city || "Выбрать")}</span>${icon("chevron-right")}</button>
+  <label>ИИ-стилист<input type="checkbox" role="switch" name="smart" ${d.smart ? "checked" : ""}></label>
+  <small>При подборе образа VibeCode получит описания вещей, прогноз, планы и отзывы.</small>
+  <label>Автоанализ вещей<input type="checkbox" role="switch" name="auto" ${d.auto ? "checked" : ""}></label>
+  <small>При сохранении новой вещи VibeCode получит её фото и описание для заполнения карточки.</small>
+  <a href="${demo ? "/" : "/?demo"}">${demo ? "В мой гардероб" : "Открыть пример"}${icon("arrow-up-right")}</a>
+  </section>`;
+}
+main.onchange = async ({ target }) => {
+  if (page !== "settings" || !["auto", "smart"].includes(target.name)) return;
+  if (target.name === "smart") stopSuggestion();
+  d[target.name] = target.checked;
+  try {
+    await set(key, d);
+  } catch {
+    toast("Не удалось сохранить настройки");
+  }
+};
 function feedback(entry) {
   const ids = entry?.ids || d.look;
+  feedbackIds = [...ids];
   if (!ids.length) throw Error("Сначала выберите образ");
   sheet(
     "Как вам образ?",
@@ -424,7 +473,7 @@ function feedback(entry) {
   );
 }
 async function action(a, id, files) {
-  if (["today", "closet", "history"].includes(a)) {
+  if (["today", "closet", "history", "settings"].includes(a)) {
     page = a;
     filter = -1;
     render();
@@ -433,18 +482,6 @@ async function action(a, id, files) {
   }
   if (["close", "cancel"].includes(a))
     return $("[name=source]") ? editor() : dlg.close();
-  if (a === "settings")
-    return sheet(
-      "Настройки",
-      `<label class="toggle"><input type="checkbox" name="smart" ${d.smart ? "checked" : ""}>ИИ-стилист</label><small>При подборе VibeCode получает описания вещей, прогноз, планы и отзывы. Снимки отправляются при ручном или автоматическом анализе карточки.</small><a href="${demo ? "/" : "/?demo"}">${demo ? "В мой гардероб" : "Открыть пример"}</a>`,
-      "settingsSave",
-      "Сохранить",
-    );
-  if (a === "settingsSave") {
-    d.smart = !!vals().smart;
-    if (!d.smart) d.auto = false;
-    return d.items.length ? suggest() : save();
-  }
   if (a === "filter") {
     filter = +id;
     render();
@@ -456,15 +493,28 @@ async function action(a, id, files) {
     draft = structuredClone(
       find(id) || { id: Date.now(), type: 1, wear: 0, photos: [], cover: 0 },
     );
-    draft.auto = d.auto;
+
     return editor();
   }
-  if (a === "weather") return weather();
+  if (a === "weather") return d.weather ? weather() : action("settings");
+  if (a === "city")
+    return sheet(
+      "Город",
+      field(
+        "city",
+        "Прогноз погоды для города",
+        d.weather?.city,
+        "Например, Казань",
+      ),
+      "forecast",
+      "Сохранить",
+    );
   if (a === "forecast") {
     const city = vals().city.trim();
     if (!city) throw Error("Введите город");
     d.weather = await forecast(city);
-    return suggest();
+    stopSuggestion();
+    return save();
   }
   if (a === "plan")
     return sheet(
@@ -477,22 +527,18 @@ async function action(a, id, files) {
           "Без каблуков, что-нибудь светлое",
         ),
       "apply",
-      "Подобрать образ",
+      "Сохранить планы",
     );
   if (a === "apply") {
     const f = vals();
     d.plan = plans[f.plan];
     d.wish = f.wish;
-    return suggest();
+    stopSuggestion();
+    return save();
   }
   if (a === "refresh") {
-    try {
-      d.weather = await forecast(d.weather.city);
-    } catch {
-      toast("Не удалось обновить прогноз");
-      return;
-    }
-    await suggest();
+    dlg.close();
+    void refresh(true);
     return;
   }
   if (a === "why")
@@ -505,7 +551,7 @@ async function action(a, id, files) {
       "plan",
       "Изменить планы",
     );
-  if (a === "shuffle") return suggest(true);
+
   if (a === "wear") {
     const date = new Date().toLocaleDateString("ru");
     if (
@@ -521,7 +567,7 @@ async function action(a, id, files) {
     return feedback(d.history.find((e) => e.id === +id));
   if (a === "note") {
     const entry = d.history.find((e) => e.id === +id),
-      items = (entry?.ids || d.look).map(find).filter(Boolean);
+      items = feedbackIds.map(find).filter(Boolean);
     const { which, note } = vals();
     if (!note.trim()) throw Error("Напишите отзыв");
     if (entry) entry.note = note;
@@ -532,7 +578,7 @@ async function action(a, id, files) {
         .slice(-1200);
     await save();
     toast("Отзыв сохранён");
-    if (d.smart) await suggest();
+
     return;
   }
   if (a === "camera" || a === "gallery") return $("#" + a).click();
@@ -558,7 +604,7 @@ async function action(a, id, files) {
     d.history = d.history
       .map((e) => ({ ...e, ids: e.ids.filter((n) => n !== draft.id) }))
       .filter((e) => e.ids.length);
-    return suggest();
+    return save();
   }
   if (a === "back") return editor();
   if (a === "import") {
@@ -638,7 +684,7 @@ async function action(a, id, files) {
   if (a === "save") {
     if (draft.url && !draft.name.trim() && draft.sprite == null)
       return action("import");
-    if (draft.auto && !draft.analyzed && !find(draft.id)) {
+    if (d.auto && !draft.analyzed && !find(draft.id)) {
       toast("Составляю карту вещи…");
       await analyze(false);
       if (suggestions.length) return;
@@ -646,15 +692,15 @@ async function action(a, id, files) {
     if (!draft.name.trim()) throw Error("Укажите название или заполните с ИИ");
     if (draft.url && !/^https?:\/\//i.test(draft.url))
       throw Error("Проверьте ссылку");
-    d.auto = draft.auto;
-    if (d.auto) d.smart = true;
+
     const old = find(draft.id);
     if (old) Object.assign(old, draft);
     else d.items.unshift(draft);
-    await suggest();
+    await save();
   }
 }
 async function run(command, files) {
+  if (command === "shuffle") return suggest();
   if (busy) return;
   busy = true;
   document.body.classList.add("busy");
@@ -685,15 +731,29 @@ dlg.oncancel = (e) => {
   if (busy) e.preventDefault();
 };
 
-function refresh() {
+let refreshing = false;
+async function refresh(force = false) {
+  const w = d.weather;
   if (
-    !document.hidden &&
-    !dlg.open &&
-    d.weather?.time &&
-    Date.now() - d.weather.time > 3600000
+    refreshing ||
+    !w ||
+    (!force && (document.hidden || !w.time || Date.now() - w.time < 3600000))
   )
-    run("refresh");
+    return;
+  refreshing = true;
+  try {
+    const next = await forecast(w.city);
+    if (d.weather !== w) return;
+    d.weather = next;
+    if (page === "today") render();
+    await set(key, d);
+    if (force && !dlg.open) toast("Прогноз обновлён");
+  } catch {
+    if (!dlg.open) toast("Не удалось обновить прогноз");
+  } finally {
+    refreshing = false;
+  }
 }
 refresh();
-document.addEventListener("visibilitychange", refresh);
+document.addEventListener("visibilitychange", () => refresh());
 setInterval(refresh, 3600000);
